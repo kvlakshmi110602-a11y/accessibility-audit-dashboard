@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility Audit Dashboard — sample project</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f6f4ef;color:#16130e}
+  header{background:#16130e;color:#fff;padding:24px} header h1{margin:0;font-size:28px}
+  header p{margin:6px 0 0;color:#e8e2d4} main{max-width:980px;margin:0 auto;padding:20px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+  .card{background:#fff;border:1px solid #16130e;border-radius:10px;padding:14px}
+  .card b{font-size:26px;display:block} .filters{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+  label{font-weight:600} select,input{padding:8px;border:1px solid #16130e;border-radius:6px;background:#fff}
+  button{padding:8px 14px;border:2px solid #16130e;border-radius:6px;background:#c8102e;color:#fff;font-weight:700;cursor:pointer}
+  button.secondary{background:#fff;color:#16130e} :focus-visible{outline:3px solid #c8102e;outline-offset:2px}
+  .issue{background:#fff;border:1px solid #16130e;border-left:8px solid #16130e;border-radius:8px;padding:14px;margin:10px 0}
+  .tag{display:inline-block;border:1px solid #16130e;border-radius:999px;padding:2px 10px;margin-right:6px;font-size:13px;font-weight:700}
+  .Critical{background:#c8102e;color:#fff}.Serious{background:#f2b705}.Moderate{background:#dce8f5}.Minor{background:#e6e6e6}
+  .rec{color:#333} .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+</style>
+</head>
+<body>
+<header><h1>Accessibility Audit Dashboard</h1>
+<p>WCAG audit of a fictional insurance portal — sample data only, by Venkata Lakshmi Kothapalli, Full Stack Developer.</p></header>
+<main>
+  <section aria-label="Audit summary"><div class="cards" id="cards"></div>
+  <p id="summary" aria-live="polite"></p></section>
+
+  <form class="filters" id="filters" aria-label="Filter issues">
+    <label>Severity <select name="severity"><option value="">All</option></select></label>
+    <label>Principle <select name="principle"><option value="">All</option></select></label>
+    <label>Status <select name="status"><option value="">All</option></select></label>
+    <label>Page <select name="page"><option value="">All pages</option></select></label>
+    <label>Sort <select name="sort"><option value="severity">Severity</option><option value="occurrences">Most occurrences</option><option value="page">Page</option><option value="newest">Newest</option></select></label>
+    <label>Search <input name="q" type="search" placeholder="contrast, keyboard…"></label>
+    <button type="submit">Apply filters</button>
+  </form>
+
+  <section aria-label="Issues"><div id="issues"></div></section>
+
+  <section aria-labelledby="contrast-h" class="card">
+    <h2 id="contrast-h">WCAG contrast checker</h2>
+    <form id="contrast" class="filters">
+      <label>Text color <input name="foreground" value="#8a8a8a" pattern="#?[0-9a-fA-F]{6}" required></label>
+      <label>Background <input name="background" value="#ffffff" pattern="#?[0-9a-fA-F]{6}" required></label>
+      <label><input type="checkbox" name="largeText"> Large text</label>
+      <button type="submit">Check contrast</button>
+    </form>
+    <p id="contrast-result" aria-live="polite"></p>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+async function loadMeta() {
+  const m = await (await fetch("/api/meta")).json();
+  for (const [name, values] of [["severity", m.severities], ["principle", m.principles], ["status", m.statuses]])
+    for (const v of values) document.querySelector(`select[name=${name}]`).insertAdjacentHTML("beforeend", `<option>${v}</option>`);
+  for (const p of m.pages) document.querySelector("select[name=page]").insertAdjacentHTML("beforeend", `<option value="${p.id}">${p.name}</option>`);
+}
+async function load() {
+  const params = new URLSearchParams(new FormData($("#filters")));
+  for (const [k, v] of [...params]) if (!v) params.delete(k);
+  const data = await (await fetch("/api/issues?" + params)).json();
+  const s = data.summary;
+  $("#cards").innerHTML = [
+    ["Overall score", s.overallScore + "/100"], ["Pages passing AA", s.pagesPassingAA + " of " + s.pages.length],
+    ["Open", s.open], ["In progress", s.inProgress], ["Fixed", s.fixed], ["Verified", s.verified],
+  ].map(([k, v]) => `<div class="card"><b>${v}</b>${k}</div>`).join("");
+  $("#summary").textContent = `Showing ${data.total} of ${s.total} issues. Page scores: ` +
+    s.pages.map((p) => `${p.name} ${p.score}/100 (${p.passesAA ? "passes AA" : "fails AA"})`).join("; ") + ".";
+  $("#issues").innerHTML = data.results.map((i) => `
+    <article class="issue">
+      <span class="tag ${i.severity}">${i.severity}</span><span class="tag">${i.status}</span>
+      <span class="tag">WCAG ${i.criterion} · Level ${i.level}</span><span class="tag">${i.principle}</span>
+      <h3>${i.id}: ${i.title}</h3>
+      <p><strong>Page:</strong> ${i.page} · <strong>Element:</strong> ${i.element} · <strong>Occurrences:</strong> ${i.occurrences}</p>
+      <p class="rec"><strong>Recommendation:</strong> ${i.recommendation}</p>
+      <div class="row"><label>Move to
+        <select id="next-${i.id}">${["Open","In Progress","Fixed","Verified"].filter(x=>x!==i.status).map(x=>`<option>${x}</option>`).join("")}</select></label>
+        <label>Note <input id="note-${i.id}" placeholder="required to verify"></label>
+        <button class="secondary" data-id="${i.id}">Update ${i.id}</button>
+        <span id="msg-${i.id}" aria-live="polite"></span></div>
+    </article>`).join("") || "<p>No issues match these filters.</p>";
+  document.querySelectorAll("button[data-id]").forEach((b) => b.addEventListener("click", async () => {
+    const id = b.dataset.id;
+    const res = await fetch(`/api/issues/${id}/status`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: $("#next-" + id).value, note: $("#note-" + id).value }) });
+    const out = await res.json();
+    if (out.ok) load(); else $("#msg-" + id).textContent = Object.values(out.errors).join(" ");
+  }));
+}
+$("#filters").addEventListener("submit", (e) => { e.preventDefault(); load(); });
+$("#contrast").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const out = await (await fetch("/api/contrast", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ foreground: f.get("foreground"), background: f.get("background"), largeText: f.get("largeText") === "on" }) })).json();
+  $("#contrast-result").textContent = out.ok
+    ? `Contrast ratio ${out.ratio}:1 — ${out.verdict} (AA needs ${out.requiredAA}:1, AAA needs ${out.requiredAAA}:1${out.largeText ? ", large text" : ""}).`
+    : Object.values(out.errors).join(" ");
+});
+loadMeta().then(load);
+</script>
+</body>
+</html>
